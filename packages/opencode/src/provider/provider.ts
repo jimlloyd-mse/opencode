@@ -469,6 +469,16 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
 
       const autoload = Boolean(project)
       if (!autoload) return { autoload: false }
+      // Credential is obtained once and reused; the credential object caches the
+      // access token internally and only contacts the token endpoint on expiry.
+      let credentialPromise: Promise<any> | null = null
+      const getCredential = () => {
+        if (!credentialPromise)
+          credentialPromise = import("google-auth-library").then(({ GoogleAuth }) =>
+            new GoogleAuth().getApplicationDefault().then((r) => r.credential),
+          )
+        return credentialPromise
+      }
       return {
         autoload: true,
         vars(_options: Record<string, any>) {
@@ -483,10 +493,8 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
           project,
           location,
           fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-            const { GoogleAuth } = await import("google-auth-library")
-            const auth = new GoogleAuth()
-            const client = await auth.getApplicationDefault()
-            const token = await client.credential.getAccessToken()
+            const credential = await getCredential()
+            const token = await credential.getAccessToken()
 
             const headers = new Headers(init?.headers)
             headers.set("Authorization", `Bearer ${token.token}`)
