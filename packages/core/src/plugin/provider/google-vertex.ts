@@ -40,11 +40,20 @@ function replaceVertexVars(value: string, project: string | undefined, location:
 function authFetch(fetchWithRuntimeOptions?: unknown) {
   // Native Vertex SDKs handle ADC internally. OpenAI-compatible Vertex endpoints
   // do not, so inject a Google access token into their fetch path.
+  // The credential is obtained once per authFetch() call and reused across all
+  // requests; the credential object caches the access token internally and only
+  // contacts the token endpoint when the token is near expiry.
+  let credentialPromise: Promise<any> | null = null
+  const getCredential = () => {
+    if (!credentialPromise)
+      credentialPromise = import("google-auth-library").then(({ GoogleAuth }) =>
+        new GoogleAuth().getApplicationDefault().then((r) => r.credential),
+      )
+    return credentialPromise
+  }
   return async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const { GoogleAuth } = await import("google-auth-library")
-    const auth = new GoogleAuth()
-    const client = await auth.getApplicationDefault()
-    const token = await client.credential.getAccessToken()
+    const credential = await getCredential()
+    const token = await credential.getAccessToken()
     const headers = new Headers(init?.headers)
     headers.set("Authorization", `Bearer ${token.token}`)
     return typeof fetchWithRuntimeOptions === "function"
@@ -120,6 +129,12 @@ export const GoogleVertexAnthropicPlugin = PluginV2.define({
       "aisdk.sdk": Effect.fn(function* (evt) {
         if (evt.package !== "@ai-sdk/google-vertex/anthropic") return
         const mod = yield* Effect.promise(() => import("@ai-sdk/google-vertex/anthropic"))
+        // The SDK's internal getAuth() uses reference equality to cache the GoogleAuth
+        // instance: `if (!authInstance || options !== authOptions)`. When googleAuthOptions
+        // is undefined the SDK evaluates `getAuth(undefined || {})`, producing a fresh {}
+        // literal on every request — so the cache never hits and a new GoogleAuth (and a
+        // full ADC round-trip) runs on every LLM call. Passing a stable non-undefined
+        // reference here makes the equality check succeed on subsequent requests.
         evt.sdk = mod.createVertexAnthropic({
           ...evt.options,
           project:
@@ -130,6 +145,7 @@ export const GoogleVertexAnthropicPlugin = PluginV2.define({
             typeof evt.options.location === "string"
               ? evt.options.location
               : (process.env.GOOGLE_CLOUD_LOCATION ?? process.env.VERTEX_LOCATION ?? "global"),
+          googleAuthOptions: evt.options.googleAuthOptions ?? {},
         })
       }),
       "aisdk.language": Effect.fn(function* (evt) {

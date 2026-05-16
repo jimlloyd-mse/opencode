@@ -15,9 +15,12 @@ void mock.module("@ai-sdk/google-vertex", () => ({
   },
 }))
 
+let getApplicationDefaultCallCount = 0
+
 void mock.module("google-auth-library", () => ({
   GoogleAuth: class {
     async getApplicationDefault() {
+      getApplicationDefaultCallCount++
       return {
         credential: {
           async getAccessToken() {
@@ -277,6 +280,49 @@ describe("GoogleVertexPlugin", () => {
       expect(fetchCalls[0].input).toBe("https://vertex.example")
       expect(new Headers(fetchCalls[0].init?.headers).get("authorization")).toBe("Bearer vertex-token")
       expect(new Headers(fetchCalls[0].init?.headers).get("x-test")).toBe("1")
+    }),
+  )
+
+  it.effect("reuses the ADC credential across multiple auth-fetch calls — getApplicationDefault runs only once", () =>
+    Effect.gen(function* () {
+      getApplicationDefaultCallCount = 0
+      const plugin = yield* PluginV2.Service
+      yield* plugin.add(GoogleVertexPlugin)
+      let capturedFetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) => Promise<Response>) | undefined
+      yield* plugin.add({
+        id: PluginV2.ID.make("capture-fetch"),
+        effect: Effect.succeed({
+          "aisdk.sdk": (evt) =>
+            Effect.sync(() => {
+              if (evt.model.providerID === "google-vertex" && evt.package === "@ai-sdk/openai-compatible")
+                capturedFetch = evt.options.fetch as typeof capturedFetch
+            }),
+        }),
+      })
+      yield* plugin.trigger(
+        "aisdk.sdk",
+        {
+          model: model("google-vertex", "gemini", {
+            endpoint: { type: "aisdk", package: "@ai-sdk/openai-compatible" },
+          }),
+          package: "@ai-sdk/openai-compatible",
+          options: { name: "google-vertex" },
+        },
+        {},
+      )
+      const originalFetch = fetch
+      ;(globalThis as typeof globalThis & { fetch: typeof fetch }).fetch = (() =>
+        Promise.resolve(new Response("ok"))) as typeof fetch
+      yield* Effect.promise(async () => {
+        try {
+          await capturedFetch!("https://vertex.example")
+          await capturedFetch!("https://vertex.example")
+          await capturedFetch!("https://vertex.example")
+        } finally {
+          ;(globalThis as typeof globalThis & { fetch: typeof fetch }).fetch = originalFetch
+        }
+      })
+      expect(getApplicationDefaultCallCount).toBe(1)
     }),
   )
 
