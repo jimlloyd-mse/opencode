@@ -2,7 +2,6 @@
 set -euo pipefail
 
 VERSION="1.15.3-mse.1"
-INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
 
 # Detect platform and arch
 PLATFORM="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -17,6 +16,29 @@ case "$ARCH" in
 esac
 
 TARBALL="opencode-${PLATFORM}-${ARCH}.tar.gz"
+
+# Determine install location:
+#   1. INSTALL_DIR env var if explicitly set (useful for testing)
+#   2. Directory of existing opencode on PATH
+#   3. Fall back to ~/.local/bin
+EXISTING=""
+if [[ -n "${INSTALL_DIR:-}" ]]; then
+  : # use the env override as-is
+elif EXISTING="$(command -v opencode 2>/dev/null)"; then
+  INSTALL_DIR="$(dirname "$EXISTING")"
+  CURRENT_VERSION="$(opencode --version 2>/dev/null || echo '')"
+  if [[ "$CURRENT_VERSION" == 0.0.0-fix-vertex-adc-perf-* ]]; then
+    echo "Already running the patched build: $CURRENT_VERSION"
+    echo "No action needed."
+    exit 0
+  fi
+  echo "Found opencode at: $EXISTING (version: ${CURRENT_VERSION:-unknown})"
+else
+  INSTALL_DIR="$HOME/.local/bin"
+  echo "opencode not found on PATH — installing to ${INSTALL_DIR}"
+fi
+
+BINARY="${INSTALL_DIR}/opencode"
 
 echo "Platform: ${PLATFORM}-${ARCH}"
 echo "Downloading ${TARBALL}..."
@@ -40,19 +62,26 @@ gcloud artifacts generic download \
 
 mkdir -p "$INSTALL_DIR"
 
-# Warn if an existing opencode binary is already on PATH
-if command -v opencode >/dev/null 2>&1; then
-  EXISTING="$(command -v opencode)"
-  echo "Warning: existing opencode found at ${EXISTING} — it will remain until you remove it."
-  echo "After installing, ensure ${INSTALL_DIR} appears before $(dirname "$EXISTING") in your PATH."
+# Back up the existing binary before overwriting
+if [[ -f "$BINARY" ]]; then
+  echo "Backing up: ${BINARY} → ${BINARY}.original"
+  mv "$BINARY" "${BINARY}.original"
 fi
 
 tar -xz -C "$INSTALL_DIR" -f "${TMPDIR}/${TARBALL}"
-chmod +x "${INSTALL_DIR}/opencode"
+chmod +x "$BINARY"
 
 echo ""
-echo "Installed: ${INSTALL_DIR}/opencode"
-echo "Version:   $("${INSTALL_DIR}/opencode" --version 2>/dev/null || echo 'unknown')"
-echo ""
-echo "Ensure ${INSTALL_DIR} is in your PATH:"
-echo "  export PATH=\"${INSTALL_DIR}:\$PATH\""
+echo "Installed: ${BINARY}"
+NEW_VERSION="$("$BINARY" --version 2>/dev/null || echo 'unknown')"
+echo "Version:   ${NEW_VERSION}"
+
+if [[ "$NEW_VERSION" != 0.0.0-fix-vertex-adc-perf-* ]]; then
+  echo "WARNING: installed version does not look like the patched build." >&2
+fi
+
+if [[ -f "${BINARY}.original" ]]; then
+  echo ""
+  echo "Original binary saved to: ${BINARY}.original"
+  echo "To revert: mv ${BINARY}.original ${BINARY}"
+fi
