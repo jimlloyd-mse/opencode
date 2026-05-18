@@ -312,7 +312,7 @@ describe("GoogleVertexPlugin", () => {
       )
       const originalFetch = fetch
       ;(globalThis as typeof globalThis & { fetch: typeof fetch }).fetch = (() =>
-        Promise.resolve(new Response("ok"))) as typeof fetch
+        Promise.resolve(new Response("ok"))) as unknown as typeof fetch
       yield* Effect.promise(async () => {
         try {
           await capturedFetch!("https://vertex.example")
