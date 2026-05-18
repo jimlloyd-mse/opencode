@@ -27,7 +27,7 @@ if [[ -n "${INSTALL_DIR:-}" ]]; then
 elif EXISTING="$(command -v opencode 2>/dev/null)"; then
   INSTALL_DIR="$(dirname "$EXISTING")"
   CURRENT_VERSION="$(opencode --version 2>/dev/null || echo '')"
-  if [[ "$CURRENT_VERSION" == 1.15.4-mse* ]]; then
+  if [[ "$CURRENT_VERSION" == 0.0.0-patched-v1.15.4-* ]]; then
     echo "Already running the patched build: $CURRENT_VERSION"
     echo "No action needed."
     exit 0
@@ -76,7 +76,7 @@ echo "Installed: ${BINARY}"
 NEW_VERSION="$("$BINARY" --version 2>/dev/null || echo 'unknown')"
 echo "Version:   ${NEW_VERSION}"
 
-if [[ "$NEW_VERSION" != 1.15.4-mse* ]]; then
+if [[ "$NEW_VERSION" != 0.0.0-patched-v1.15.4-* ]]; then
   echo "WARNING: installed version does not look like the patched build." >&2
 fi
 
