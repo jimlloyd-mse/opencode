@@ -29,6 +29,7 @@ import { ModelStatus } from "./model-status"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 
 const log = Log.create({ service: "provider" })
+const googleVertexAuthOptions = {}
 
 function shouldUseCopilotResponsesApi(modelID: string): boolean {
   const match = /^gpt-(\d+)/.exec(modelID)
@@ -469,6 +470,19 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
 
       const autoload = Boolean(project)
       if (!autoload) return { autoload: false }
+      const getGoogleAuthClient = (() => {
+        const loadGoogleAuthClient = async () => {
+          const { GoogleAuth } = await import("google-auth-library")
+          return new GoogleAuth({
+            scopes: ["https://www.googleapis.com/auth/cloud-platform"],
+          }).getApplicationDefault()
+        }
+        let googleAuthClientPromise: ReturnType<typeof loadGoogleAuthClient> | undefined
+        return async () => {
+          if (!googleAuthClientPromise) googleAuthClientPromise = loadGoogleAuthClient()
+          return googleAuthClientPromise
+        }
+      })()
       return {
         autoload: true,
         vars(_options: Record<string, any>) {
@@ -483,9 +497,7 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
           project,
           location,
           fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-            const { GoogleAuth } = await import("google-auth-library")
-            const auth = new GoogleAuth()
-            const client = await auth.getApplicationDefault()
+            const client = await getGoogleAuthClient()
             const token = await client.credential.getAccessToken()
 
             const headers = new Headers(init?.headers)
@@ -1519,6 +1531,10 @@ export const layer = Layer.effect(
 
         if (model.api.npm.includes("@ai-sdk/openai-compatible") && options["includeUsage"] !== false) {
           options["includeUsage"] = true
+        }
+
+        if (model.api.npm === "@ai-sdk/google-vertex/anthropic" && options["googleAuthOptions"] === undefined) {
+          options["googleAuthOptions"] = googleVertexAuthOptions
         }
 
         const baseURL = iife(() => {
